@@ -1,52 +1,63 @@
-import os
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
-from openai import OpenAI
+import json
+from typing import Literal
 
-# API-Server initialisieren
+import uvicorn
+from fastapi import FastAPI, HTTPException
+from openai import AsyncOpenAI
+from pydantic import BaseModel, Field, ValidationError
+
+MODEL = "gpt-4o"
+
+SYSTEM_PROMPT = """
+You are a fact-checking assistant for journalists. Check the statement sent by the user.
+If the statement cannot be verified reliably, for example because it concerns recent events, use "Unclear".
+
+Respond only with a JSON object in this format:
+{"status": "True" | "False" | "Unclear", "explanation": "Concise justification with the correct facts."}
+""".strip()
+
 app = FastAPI(title="CMS AI Fact-Checking Service")
 
-# KI-Client konfigurieren (nutzt sicheren API-Schlüssel)
-client = OpenAI (api_key = "7a9bX2mK9pL1vW8zR3qT0yU4iO5nE6mA1bC2dE3fG4hI5jK6lM7nO8pQ9rS0tU1vW2xY3z")
+# Reads the API key from the OPENAI_API_KEY environment variable
+client = AsyncOpenAI()
 
-# Datenstruktur für den markierten Text aus dem CMS
+
 class FactCheckRequest(BaseModel):
-    marked_text: str
+    """The text a journalist has highlighted in the CMS editor."""
+    marked_text: str = Field(min_length=1, max_length=2000)
 
-@app.post("/api/fact-check")
+
+class FactCheckResponse(BaseModel):
+    status: Literal["True", "False", "Unclear"]
+    explanation: str
+
+
+@app.post("/api/fact-check", response_model=FactCheckResponse)
 async def fact_check_endpoint(request: FactCheckRequest):
     statement = request.marked_text.strip()
-    
     if not statement:
-        raise HTTPException(status_code=400, detail="Kein Text übergeben.")
-    
-    try:
-        # System-Anweisung: Erzwingt JSON-Format für das CMS-Pop-up
-        system_prompt = (
-            "Du bist ein Fact-Checking-Assistent für Journalisten. "
-            "Prüfe die Aussage und antworte STRENG in diesem JSON-Format:\n"
-            "{\n"
-            '  "status": "True" oder "False" oder "Unklar",\n'
-            '  "explanation": "Präzise Begründung mit korrekten Fakten."\n'
-            "}"
-        )
-        
-        # KI-Abfrage (Modell gpt-4o mit Kreativität = 0 für maximale Fakten-Treue)
-        response = client.chat.completions.create(
-            model="gpt-4o",
-            response_format={"type": "json_object"},
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": f"Prüfe: '{statement}'"}
-            ],
-            temperature=0.0
-        )
-        
-        # KORREKTUR: So umgangen wir den Formatierungsfehler komplett
-        all_choices = response.choices
-        first_choice = all_choices[0]
-        
-        return first_choice.message.content
+        raise HTTPException(status_code=400, detail="No text provided.")
 
+    try:
+        response = await client.chat.completions.create(
+            model=MODEL,
+            # The statement is sent as its own message, so it cannot override the instructions
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": statement},
+            ],
+            response_format={"type": "json_object"},  # Enforces valid JSON
+            temperature=0,  # Deterministic, fact-focused answers
+        )
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Fehler: {str(e)}")
+        raise HTTPException(status_code=502, detail=f"OpenAI request failed: {e}")
+
+    # Validate the response instead of passing it on blindly
+    try:
+        return FactCheckResponse(**json.loads(response.choices[0].message.content))
+    except (json.JSONDecodeError, TypeError, ValidationError):
+        raise HTTPException(status_code=502, detail="The model returned an invalid response.")
+
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="127.0.0.1", port=8000)
