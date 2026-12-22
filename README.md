@@ -1,20 +1,48 @@
-An AI-powered editorial assistant built directly for CMS integrations. 
-Instead of manually cross-referencing claims across multiple open tabs and search engines, this tool allows journalists to highlight any sentence in their live text editor and instantly trigger an automated verification window that outputs crisp, immediate "True/False" verdicts and contextual explanations.
+# CMS Fact-Checking Tool
 
-Features:
-Instant Text Selection: Monitors active cursor highlight events inside the CMS text editor to seamlessly capture target statements for verification.
+An AI-powered backend service for newsroom CMS integrations. Journalists highlight a sentence in their editor, the CMS sends it to this API, and they get an instant verdict (True, False or Unclear) with a short explanation, instead of cross-checking claims across multiple tabs and search engines.
 
-Automated Fact Verification: Uses OpenAI (gpt-4o) with strict deterministic parameters to evaluate claims against learned knowledge and minimize hallucinations.
+> **Status:** Early prototype. The backend API works; the CMS editor plugin is planned.
 
-Structured JSON Output: Formats the model's response into standardized, machine-readable statuses (True, False, Unclear) paired with concise, factual justifications.
+## Features
 
-Production-Ready Security: Implements isolated environment-based credential loading (.env) to keep sensitive API keys completely secure and separate from source code.
+- **Fact-check API:** A FastAPI endpoint (`POST /api/fact-check`) that receives the highlighted text and returns a verdict.
+- **Deterministic LLM verification:** Uses `gpt-4o` in JSON mode with `temperature=0` for consistent answers, and returns "Unclear" when a claim cannot be verified reliably.
+- **Validated output:** Pydantic models check both the request and the model's response, so the CMS always receives a clean `{"status", "explanation"}` object.
+- **Input limits:** Rejects empty texts and texts over 2,000 characters to keep requests focused and costs under control.
+- **Prompt injection protection:** Instructions and the checked statement are sent as separate messages, so the text cannot override the prompt.
+- **Async by design:** Uses the asynchronous OpenAI client, so the server stays responsive while waiting for the model.
+- **Secure credentials:** The API key is read from an environment variable and never stored in the source code.
 
-Built for Scaling: Cleanly structured backend architecture, making it easy to plug in live search APIs (Google, Wikipedia) or internal publisher archives in the future.
+## Usage
 
-Tech StackLanguage:
-Python 3.10+
-Framework: FastAPI / Uvicorn (Asynchronous API Layer)
-AI Processing: OpenAI API (gpt-4o)
-Validation: Pydantic v2 (Strict Data Schemes)
+```bash
+pip install -r requirements.txt
+export OPENAI_API_KEY="your-key"      # Windows PowerShell: $env:OPENAI_API_KEY="your-key"
+python cms-fact-checking-tool.py
+```
+
+Example request:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/fact-check \
+  -H "Content-Type: application/json" \
+  -d '{"marked_text": "Berlin is the capital of Germany."}'
+```
+
+Example response:
+
+```json
+{"status": "True", "explanation": "Berlin has been the capital of Germany since reunification in 1990."}
+```
+
+Interactive API docs are available at `http://127.0.0.1:8000/docs`.
+
+## Important note
+
+The model checks claims against its training data only. It has no access to live sources and can be wrong, especially about recent events. Every verdict should be treated as a hint for the editor, not as a verified fact.
+
+## Roadmap
+
+CMS editor plugin for text selection · live search APIs (Google, Wikipedia) · source citations for each verdict · internal publisher archives
 
